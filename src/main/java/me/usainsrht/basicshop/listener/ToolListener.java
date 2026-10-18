@@ -110,6 +110,14 @@ public final class ToolListener implements Listener {
     private final me.usainsrht.basicshop.region.RegionService regionService;
     private final Map<UUID, Long> cursorCooldowns = new ConcurrentHashMap<>();
     private final Map<UUID, Long> messageCooldowns = new ConcurrentHashMap<>();
+    private final Map<UUID, ClickBatch> playerClickBatches = new ConcurrentHashMap<>();
+
+    private static class ClickBatch {
+        long lastTime = 0;
+        long lastRapidClickTime = 0;
+        int currentTick = -1;
+        int clicksInTick = 0;
+    }
 
     private enum RestrictionDenial {
         WORLD,
@@ -807,6 +815,48 @@ public final class ToolListener implements Listener {
         return false;
     }
 
+    private int getCurrentTickSafe() {
+        try {
+            return Bukkit.getCurrentTick();
+        } catch (Throwable ignored) {
+            return (int) (System.currentTimeMillis() / 50L);
+        }
+    }
+
+    private boolean isAutomatedOrRapidClick(ClickBatch batch, long now, int tick) {
+        if (batch == null)
+            return false;
+        // More than 1 click in the same server tick indicates automated sorting / macro
+        if (batch.currentTick == tick && batch.clicksInTick > 1)
+            return true;
+        // Rapid clicks arriving within 200ms of a multi-click burst in progress
+        if (batch.lastRapidClickTime > 0 && (now - batch.lastRapidClickTime) < 200L)
+            return true;
+        // Or clicks arriving faster than humanly possible between different slots (< 50ms)
+        if (batch.lastTime > 0 && (now - batch.lastTime) < 50L && batch.clicksInTick > 1)
+            return true;
+        return false;
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onInventoryClickTrack(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player))
+            return;
+
+        long now = System.currentTimeMillis();
+        int tick = getCurrentTickSafe();
+
+        ClickBatch batch = playerClickBatches.computeIfAbsent(player.getUniqueId(), k -> new ClickBatch());
+        if (batch.currentTick != tick) {
+            batch.currentTick = tick;
+            batch.clicksInTick = 1;
+        } else {
+            batch.clicksInTick++;
+            batch.lastRapidClickTime = now;
+        }
+        batch.lastTime = now;
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onStaffCursorClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player))
@@ -844,10 +894,20 @@ public final class ToolListener implements Listener {
         } catch (Throwable ignored) {
         }
 
+        ClickType clickType = event.getClick();
+        if (clickType != ClickType.LEFT && clickType != ClickType.RIGHT)
+            return;
+
+        ClickBatch batch = playerClickBatches.get(player.getUniqueId());
+        long now = System.currentTimeMillis();
+        int tick = getCurrentTickSafe();
+        if (isAutomatedOrRapidClick(batch, now, tick))
+            return;
+
         if (staffOnCursor) {
-            handleStaffOnCursorClick(event, player, cursor, current, clickedInv);
+            handleStaffOnCursorClick(event, player, cursor, current, clickedInv, now, tick);
         } else {
-            handleItemOnStaffClick(event, player, cursor, current, clickedInv);
+            handleItemOnStaffClick(event, player, cursor, current, clickedInv, now, tick);
         }
     }
 
@@ -856,44 +916,49 @@ public final class ToolListener implements Listener {
             Player player,
             ItemStack cursor,
             ItemStack current,
-            Inventory clickedInv
+            Inventory clickedInv,
+            long now,
+            int tick
     ) {
         if (current == null || current.getAmount() <= 0 || current.isEmpty())
             return;
 
-        ItemStack staff = cursor.clone();
-
-        // Cancel the click event immediately so vanilla never swaps or moves items
-        event.setCancelled(true);
-
         if (toolFactory.isShopTool(current))
             return;
 
-        if (isRidingRestricted(player, ShopToolType.MONEY_STAFF))
+        if (isRidingRestricted(player, ShopToolType.MONEY_STAFF)) {
+            event.setCancelled(true);
             return;
+        }
 
         RestrictionDenial denial = checkRestrictions(ShopToolType.MONEY_STAFF, player.getLocation());
         if (denial != null) {
             sendRestrictionMessage(player, ShopToolType.MONEY_STAFF, denial, player.getLocation());
+            event.setCancelled(true);
             return;
         }
 
         if (!player.hasPermission("basicshop.tools.staff")) {
             configManager.getMessagesConfig().send(player, "no-permission");
+            event.setCancelled(true);
             return;
         }
 
-        long now = System.currentTimeMillis();
         double cdSeconds = configManager.getToolsConfig().getCursorCooldownSeconds(ShopToolType.MONEY_STAFF);
         long cdMillis = Math.round(cdSeconds * 1000.0);
         Long lastClick = cursorCooldowns.get(player.getUniqueId());
-        if (lastClick != null && (now - lastClick) < cdMillis)
+        if (lastClick != null && (now - lastClick) < cdMillis) {
+            event.setCancelled(true);
             return;
+        }
+
+        ItemStack staff = cursor.clone();
+
+        // Cancel the click event immediately so vanilla never swaps or moves items
+        event.setCancelled(true);
         cursorCooldowns.put(player.getUniqueId(), now);
 
         ClickType clickType = event.getClick();
-        if (!clickType.isLeftClick() && !clickType.isRightClick())
-            return;
 
         MoneyStaffCursorSellEvent cursorEvent = new MoneyStaffCursorSellEvent(
                 player, cursor, clickedInv, event.getSlot(), clickType, current, true);
@@ -904,10 +969,11 @@ public final class ToolListener implements Listener {
         int slot = event.getSlot();
         ItemStack targetItem = current.clone();
         boolean isContainer = ShopAPIImpl.isContainerItem(current);
+        int scheduledTick = tick;
 
         // Defer inventory mutation to the next tick so the cancellation completes cleanly
         morePaperLib.scheduling().entitySpecificScheduler(player).run(() -> {
-            executeDeferredCursorSell(player, clickedInv, slot, clickType, targetItem, isContainer, staff);
+            executeDeferredCursorSell(player, clickedInv, slot, clickType, targetItem, isContainer, staff, scheduledTick);
         }, null);
     }
 
@@ -916,42 +982,47 @@ public final class ToolListener implements Listener {
             Player player,
             ItemStack cursor,
             ItemStack current,
-            Inventory clickedInv
+            Inventory clickedInv,
+            long now,
+            int tick
     ) {
         if (cursor == null || cursor.getAmount() <= 0 || cursor.isEmpty())
             return;
 
-        // Cancel the click event immediately so vanilla never swaps or moves items
-        event.setCancelled(true);
-
         if (toolFactory.isShopTool(cursor))
             return;
 
-        if (isRidingRestricted(player, ShopToolType.MONEY_STAFF))
+        if (isRidingRestricted(player, ShopToolType.MONEY_STAFF)) {
+            event.setCancelled(true);
             return;
+        }
 
         RestrictionDenial denial = checkRestrictions(ShopToolType.MONEY_STAFF, player.getLocation());
         if (denial != null) {
             sendRestrictionMessage(player, ShopToolType.MONEY_STAFF, denial, player.getLocation());
+            event.setCancelled(true);
             return;
         }
 
         if (!player.hasPermission("basicshop.tools.staff")) {
             configManager.getMessagesConfig().send(player, "no-permission");
+            event.setCancelled(true);
             return;
         }
 
-        long now = System.currentTimeMillis();
         double cdSeconds = configManager.getToolsConfig().getCursorCooldownSeconds(ShopToolType.MONEY_STAFF);
         long cdMillis = Math.round(cdSeconds * 1000.0);
         Long lastClick = cursorCooldowns.get(player.getUniqueId());
-        if (lastClick != null && (now - lastClick) < cdMillis)
+        if (lastClick != null && (now - lastClick) < cdMillis) {
+            event.setCancelled(true);
             return;
+        }
+
+        // Cancel the click event immediately so vanilla never swaps or moves items
+        event.setCancelled(true);
         cursorCooldowns.put(player.getUniqueId(), now);
 
         ClickType clickType = event.getClick();
-        if (!clickType.isLeftClick() && !clickType.isRightClick())
-            return;
 
         MoneyStaffCursorSellEvent cursorEvent = new MoneyStaffCursorSellEvent(
                 player, current, clickedInv, event.getSlot(), clickType, cursor, true);
@@ -976,10 +1047,25 @@ public final class ToolListener implements Listener {
             ClickType clickType,
             ItemStack targetItem,
             boolean isContainer,
-            ItemStack staff
+            ItemStack staff,
+            int scheduledTick
     ) {
         if (!player.isOnline())
             return;
+
+        // Verify the player is STILL holding the exact staff on their cursor
+        ItemStack currentCursor = player.getItemOnCursor();
+        if (currentCursor == null || currentCursor.isEmpty() || !currentCursor.isSimilar(staff)) {
+            // Staff was placed down, moved, or dropped - abort immediately without restoring
+            return;
+        }
+
+        // If further clicks occurred in the same tick as the scheduled click, it was an automated burst/sort
+        ClickBatch batch = playerClickBatches.get(player.getUniqueId());
+        if (batch != null && batch.currentTick == scheduledTick && batch.clicksInTick > 1) {
+            restoreCursor(player, staff);
+            return;
+        }
 
         // If it's a world block container, verify the block is still valid (not destroyed by TNT/mining)
         if (clickedInv.getHolder() instanceof BlockInventoryHolder bih) {
@@ -1002,7 +1088,7 @@ public final class ToolListener implements Listener {
 
         ShopAPI.QuickSellResult result;
 
-        if (clickType.isLeftClick()) {
+        if (clickType == ClickType.LEFT) {
             result = shopAPI.sellSlot(player, clickedInv, slot, isContainer);
         } else {
             if (isContainer) {
@@ -1018,7 +1104,7 @@ public final class ToolListener implements Listener {
             }
         }
 
-        // Always restore the Money Staff onto the player's cursor and force inventory resync
+        // Resync cursor/inventory state with client safely
         restoreCursor(player, staff);
 
         if (!result.anySuccess()) {
@@ -1040,8 +1126,10 @@ public final class ToolListener implements Listener {
     private void restoreCursor(Player player, ItemStack staff) {
         if (!player.isOnline())
             return;
-        player.setItemOnCursor(staff);
-        player.updateInventory();
+        ItemStack currentCursor = player.getItemOnCursor();
+        if (currentCursor != null && !currentCursor.isEmpty() && currentCursor.isSimilar(staff)) {
+            player.updateInventory();
+        }
     }
 
     private void executeDeferredItemOnStaffSell(
@@ -1172,10 +1260,20 @@ public final class ToolListener implements Listener {
         } catch (Throwable ignored) {
         }
 
+        ClickType clickType = event.getClick();
+        if (clickType != ClickType.LEFT && clickType != ClickType.RIGHT)
+            return;
+
+        ClickBatch batch = playerClickBatches.get(player.getUniqueId());
+        long now = System.currentTimeMillis();
+        int tick = getCurrentTickSafe();
+        if (isAutomatedOrRapidClick(batch, now, tick))
+            return;
+
         if (staffOnCursor) {
-            handleBazaarStaffOnCursorClick(event, player, cursor, current, clickedInv);
+            handleBazaarStaffOnCursorClick(event, player, cursor, current, clickedInv, now, tick);
         } else {
-            handleItemOnBazaarStaffClick(event, player, cursor, current, clickedInv);
+            handleItemOnBazaarStaffClick(event, player, cursor, current, clickedInv, now, tick);
         }
     }
 
@@ -1184,42 +1282,47 @@ public final class ToolListener implements Listener {
             Player player,
             ItemStack cursor,
             ItemStack current,
-            Inventory clickedInv
+            Inventory clickedInv,
+            long now,
+            int tick
     ) {
         if (current == null || current.getAmount() <= 0 || current.isEmpty())
             return;
 
-        ItemStack staff = cursor.clone();
-        event.setCancelled(true);
-
         if (toolFactory.isShopTool(current))
             return;
 
-        if (isRidingRestricted(player, ShopToolType.BAZAAR_STAFF))
+        if (isRidingRestricted(player, ShopToolType.BAZAAR_STAFF)) {
+            event.setCancelled(true);
             return;
+        }
 
         RestrictionDenial denial = checkRestrictions(ShopToolType.BAZAAR_STAFF, player.getLocation());
         if (denial != null) {
             sendRestrictionMessage(player, ShopToolType.BAZAAR_STAFF, denial, player.getLocation());
+            event.setCancelled(true);
             return;
         }
 
         if (!player.hasPermission("basicshop.tools.bazaar_staff")) {
             configManager.getMessagesConfig().send(player, "no-permission");
+            event.setCancelled(true);
             return;
         }
 
-        long now = System.currentTimeMillis();
         double cdSeconds = configManager.getToolsConfig().getCursorCooldownSeconds(ShopToolType.BAZAAR_STAFF);
         long cdMillis = Math.round(cdSeconds * 1000.0);
         Long lastClick = cursorCooldowns.get(player.getUniqueId());
-        if (lastClick != null && (now - lastClick) < cdMillis)
+        if (lastClick != null && (now - lastClick) < cdMillis) {
+            event.setCancelled(true);
             return;
+        }
+
+        ItemStack staff = cursor.clone();
+        event.setCancelled(true);
         cursorCooldowns.put(player.getUniqueId(), now);
 
         ClickType clickType = event.getClick();
-        if (!clickType.isLeftClick() && !clickType.isRightClick())
-            return;
 
         boolean orderMode = toolFactory.isOrderModeEnabled(staff);
         boolean recursive = toolFactory.isRecursiveSellEnabled(staff);
@@ -1247,41 +1350,46 @@ public final class ToolListener implements Listener {
             Player player,
             ItemStack cursor,
             ItemStack current,
-            Inventory clickedInv
+            Inventory clickedInv,
+            long now,
+            int tick
     ) {
         if (cursor == null || cursor.getAmount() <= 0 || cursor.isEmpty())
             return;
 
-        event.setCancelled(true);
-
         if (toolFactory.isShopTool(cursor))
             return;
 
-        if (isRidingRestricted(player, ShopToolType.BAZAAR_STAFF))
+        if (isRidingRestricted(player, ShopToolType.BAZAAR_STAFF)) {
+            event.setCancelled(true);
             return;
+        }
 
         RestrictionDenial denial = checkRestrictions(ShopToolType.BAZAAR_STAFF, player.getLocation());
         if (denial != null) {
             sendRestrictionMessage(player, ShopToolType.BAZAAR_STAFF, denial, player.getLocation());
+            event.setCancelled(true);
             return;
         }
 
         if (!player.hasPermission("basicshop.tools.bazaar_staff")) {
             configManager.getMessagesConfig().send(player, "no-permission");
+            event.setCancelled(true);
             return;
         }
 
-        long now = System.currentTimeMillis();
         double cdSeconds = configManager.getToolsConfig().getCursorCooldownSeconds(ShopToolType.BAZAAR_STAFF);
         long cdMillis = Math.round(cdSeconds * 1000.0);
         Long lastClick = cursorCooldowns.get(player.getUniqueId());
-        if (lastClick != null && (now - lastClick) < cdMillis)
+        if (lastClick != null && (now - lastClick) < cdMillis) {
+            event.setCancelled(true);
             return;
+        }
+
+        event.setCancelled(true);
         cursorCooldowns.put(player.getUniqueId(), now);
 
         ClickType clickType = event.getClick();
-        if (!clickType.isLeftClick() && !clickType.isRightClick())
-            return;
 
         ItemStack staffItem = current.clone();
         boolean orderMode = toolFactory.isOrderModeEnabled(staffItem);
@@ -1309,5 +1417,6 @@ public final class ToolListener implements Listener {
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         cursorCooldowns.remove(event.getPlayer().getUniqueId());
         messageCooldowns.remove(event.getPlayer().getUniqueId());
+        playerClickBatches.remove(event.getPlayer().getUniqueId());
     }
 }

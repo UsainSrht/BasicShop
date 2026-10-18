@@ -12,6 +12,7 @@ import me.usainsrht.basicshop.config.ConfigManager;
 import me.usainsrht.basicshop.config.MainConfig;
 import me.usainsrht.basicshop.config.ToolsConfig;
 import me.usainsrht.basicshop.item.ShopToolFactory;
+import me.usainsrht.basicshop.listener.ToolListener;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Server;
@@ -832,5 +833,211 @@ public class ShopEventsTest {
         assertEquals(50.0, result.totalEarned());
         verify(economy).deposit(player, 50.0);
         verify(player).setItemOnCursor(null);
+    }
+
+    @Test
+    public void testStaffCursorClickRapidClickIgnored() {
+        ConfigManager configManager = mock(ConfigManager.class);
+        ShopToolFactory toolFactory = mock(ShopToolFactory.class);
+        ToolsConfig toolsConfig = mock(ToolsConfig.class);
+        when(configManager.getToolsConfig()).thenReturn(toolsConfig);
+        when(toolsConfig.isEnabled(any())).thenReturn(true);
+        when(toolsConfig.isCursorActionsEnabled(any())).thenReturn(true);
+
+        ToolListener listener = new ToolListener(configManager, null, toolFactory, null);
+
+        Player player = mock(Player.class);
+        when(player.getGameMode()).thenReturn(org.bukkit.GameMode.SURVIVAL);
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+
+        ItemStack cursorStaff = mock(ItemStack.class);
+        when(toolFactory.getToolType(cursorStaff)).thenReturn(me.usainsrht.basicshop.api.model.ShopToolType.MONEY_STAFF);
+
+        ItemStack slotItem = mock(ItemStack.class);
+        when(slotItem.getAmount()).thenReturn(1);
+        when(slotItem.isEmpty()).thenReturn(false);
+
+        Inventory inventory = mock(Inventory.class);
+        org.bukkit.inventory.BlockInventoryHolder holder = mock(org.bukkit.inventory.BlockInventoryHolder.class);
+        when(inventory.getHolder()).thenReturn(holder);
+
+        org.bukkit.inventory.InventoryView view = mock(org.bukkit.inventory.InventoryView.class);
+        when(view.getTopInventory()).thenReturn(inventory);
+
+        org.bukkit.event.inventory.InventoryClickEvent event1 = mock(org.bukkit.event.inventory.InventoryClickEvent.class);
+        when(event1.getWhoClicked()).thenReturn(player);
+        when(event1.getClick()).thenReturn(ClickType.LEFT);
+
+        org.bukkit.event.inventory.InventoryClickEvent event2 = mock(org.bukkit.event.inventory.InventoryClickEvent.class);
+        when(event2.getWhoClicked()).thenReturn(player);
+        when(event2.getCursor()).thenReturn(cursorStaff);
+        when(event2.getCurrentItem()).thenReturn(slotItem);
+        when(event2.getClickedInventory()).thenReturn(inventory);
+        when(event2.getView()).thenReturn(view);
+        when(event2.getClick()).thenReturn(ClickType.LEFT);
+
+        // Click 1 in the same tick (e.g. from an inventory sorter mod)
+        listener.onInventoryClickTrack(event1);
+        // Click 2 in the same tick
+        listener.onInventoryClickTrack(event2);
+
+        // Process staff click
+        listener.onStaffCursorClick(event2);
+
+        // Because it was a rapid/automated click burst in the same tick, event2 should NOT be cancelled!
+        verify(event2, never()).setCancelled(anyBoolean());
+        assertFalse(event2.isCancelled());
+    }
+
+    @Test
+    public void testStaffCursorClickShiftClickIgnored() {
+        ConfigManager configManager = mock(ConfigManager.class);
+        ShopToolFactory toolFactory = mock(ShopToolFactory.class);
+        ToolsConfig toolsConfig = mock(ToolsConfig.class);
+        when(configManager.getToolsConfig()).thenReturn(toolsConfig);
+        when(toolsConfig.isEnabled(any())).thenReturn(true);
+        when(toolsConfig.isCursorActionsEnabled(any())).thenReturn(true);
+
+        ToolListener listener = new ToolListener(configManager, null, toolFactory, null);
+
+        Player player = mock(Player.class);
+        when(player.getGameMode()).thenReturn(org.bukkit.GameMode.SURVIVAL);
+
+        ItemStack cursorStaff = mock(ItemStack.class);
+        when(toolFactory.getToolType(cursorStaff)).thenReturn(me.usainsrht.basicshop.api.model.ShopToolType.MONEY_STAFF);
+
+        ItemStack slotItem = mock(ItemStack.class);
+        when(slotItem.getAmount()).thenReturn(1);
+        when(slotItem.isEmpty()).thenReturn(false);
+
+        Inventory inventory = mock(Inventory.class);
+        org.bukkit.inventory.BlockInventoryHolder holder = mock(org.bukkit.inventory.BlockInventoryHolder.class);
+        when(inventory.getHolder()).thenReturn(holder);
+
+        org.bukkit.inventory.InventoryView view = mock(org.bukkit.inventory.InventoryView.class);
+        when(view.getTopInventory()).thenReturn(inventory);
+
+        org.bukkit.event.inventory.InventoryClickEvent event = mock(org.bukkit.event.inventory.InventoryClickEvent.class);
+        when(event.getWhoClicked()).thenReturn(player);
+        when(event.getCursor()).thenReturn(cursorStaff);
+        when(event.getCurrentItem()).thenReturn(slotItem);
+        when(event.getClickedInventory()).thenReturn(inventory);
+        when(event.getView()).thenReturn(view);
+        when(event.getClick()).thenReturn(ClickType.SHIFT_LEFT);
+
+        listener.onStaffCursorClick(event);
+
+        verify(event, never()).setCancelled(anyBoolean());
+        assertFalse(event.isCancelled());
+    }
+
+    @Test
+    public void testRestoreCursorNeverSetsItemWhenCursorEmpty() throws Exception {
+        ToolListener listener = new ToolListener(mock(ConfigManager.class), null, mock(ShopToolFactory.class), null);
+        Player player = mock(Player.class);
+        when(player.isOnline()).thenReturn(true);
+        when(player.getItemOnCursor()).thenReturn(null);
+
+        ItemStack staff = mock(ItemStack.class);
+
+        java.lang.reflect.Method restoreMethod = ToolListener.class.getDeclaredMethod("restoreCursor", Player.class, ItemStack.class);
+        restoreMethod.setAccessible(true);
+        restoreMethod.invoke(listener, player, staff);
+
+        verify(player, never()).setItemOnCursor(any());
+        verify(player, never()).updateInventory();
+    }
+
+    @Test
+    public void testRestoreCursorUpdatesInventoryWhenHoldingStaff() throws Exception {
+        ToolListener listener = new ToolListener(mock(ConfigManager.class), null, mock(ShopToolFactory.class), null);
+        Player player = mock(Player.class);
+        when(player.isOnline()).thenReturn(true);
+
+        ItemStack staff = mock(ItemStack.class);
+        when(player.getItemOnCursor()).thenReturn(staff);
+        when(staff.isEmpty()).thenReturn(false);
+        when(staff.isSimilar(staff)).thenReturn(true);
+
+        java.lang.reflect.Method restoreMethod = ToolListener.class.getDeclaredMethod("restoreCursor", Player.class, ItemStack.class);
+        restoreMethod.setAccessible(true);
+        restoreMethod.invoke(listener, player, staff);
+
+        verify(player, never()).setItemOnCursor(any());
+        verify(player).updateInventory();
+    }
+
+    @Test
+    public void testExecuteDeferredCursorSellAbortsWhenStaffPlacedDown() throws Exception {
+        ShopAPI shopAPI = mock(ShopAPI.class);
+        ToolListener listener = new ToolListener(mock(ConfigManager.class), shopAPI, mock(ShopToolFactory.class), null);
+
+        Player player = mock(Player.class);
+        when(player.isOnline()).thenReturn(true);
+        // Player placed staff into empty slot 17 during sorting, so cursor is now empty!
+        when(player.getItemOnCursor()).thenReturn(null);
+
+        Inventory inventory = mock(Inventory.class);
+        ItemStack targetItem = mock(ItemStack.class);
+        ItemStack staff = mock(ItemStack.class);
+
+        java.lang.reflect.Method method = ToolListener.class.getDeclaredMethod(
+                "executeDeferredCursorSell",
+                Player.class, Inventory.class, int.class, ClickType.class, ItemStack.class, boolean.class, ItemStack.class, int.class
+        );
+        method.setAccessible(true);
+        method.invoke(listener, player, inventory, 13, ClickType.LEFT, targetItem, false, staff, 100);
+
+        // Verification: no selling occurred and cursor was NOT restored/modified
+        verify(shopAPI, never()).sellSlot(any(), any(), anyInt(), anyBoolean());
+        verify(player, never()).setItemOnCursor(any());
+        verify(player, never()).updateInventory();
+    }
+
+    @Test
+    public void testExecuteDeferredCursorSellAbortsWhenMultiClickBurstOccurred() throws Exception {
+        ShopAPI shopAPI = mock(ShopAPI.class);
+        ToolListener listener = new ToolListener(mock(ConfigManager.class), shopAPI, mock(ShopToolFactory.class), null);
+
+        Player player = mock(Player.class);
+        UUID uuid = UUID.randomUUID();
+        when(player.isOnline()).thenReturn(true);
+        when(player.getUniqueId()).thenReturn(uuid);
+
+        ItemStack staff = mock(ItemStack.class);
+        when(staff.isEmpty()).thenReturn(false);
+        when(staff.isSimilar(staff)).thenReturn(true);
+        when(player.getItemOnCursor()).thenReturn(staff);
+
+        // Sorter mod made 5 clicks during scheduled tick 100
+        org.bukkit.event.inventory.InventoryClickEvent trackEvent = mock(org.bukkit.event.inventory.InventoryClickEvent.class);
+        when(trackEvent.getWhoClicked()).thenReturn(player);
+
+        // Simulate 2 clicks in tick
+        listener.onInventoryClickTrack(trackEvent);
+        listener.onInventoryClickTrack(trackEvent);
+
+        // Fetch tracker tick to pass as scheduled tick
+        java.lang.reflect.Field batchesField = ToolListener.class.getDeclaredField("playerClickBatches");
+        batchesField.setAccessible(true);
+        java.util.Map<?, ?> batches = (java.util.Map<?, ?>) batchesField.get(listener);
+        Object batch = batches.get(uuid);
+        java.lang.reflect.Field tickField = batch.getClass().getDeclaredField("currentTick");
+        tickField.setAccessible(true);
+        int currentTick = tickField.getInt(batch);
+
+        Inventory inventory = mock(Inventory.class);
+        ItemStack targetItem = mock(ItemStack.class);
+
+        java.lang.reflect.Method method = ToolListener.class.getDeclaredMethod(
+                "executeDeferredCursorSell",
+                Player.class, Inventory.class, int.class, ClickType.class, ItemStack.class, boolean.class, ItemStack.class, int.class
+        );
+        method.setAccessible(true);
+        method.invoke(listener, player, inventory, 13, ClickType.LEFT, targetItem, false, staff, currentTick);
+
+        // Verification: no selling occurred
+        verify(shopAPI, never()).sellSlot(any(), any(), anyInt(), anyBoolean());
+        verify(player, never()).setItemOnCursor(any());
     }
 }

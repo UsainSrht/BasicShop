@@ -216,22 +216,29 @@ public final class BasicBazaarHook implements BazaarService {
     ) {
         BasicBazaarPlugin bazaar = getBazaar();
         bazaar.getStorage().getListingsByPlayer(player.getUniqueId()).whenComplete((listings, ex) -> {
-            if (ex != null || listings == null || listings.isEmpty()) {
-                restoreCursor(player, staff);
-                sendListingFeedback(player, Map.of(), useNativeMessages);
-                return;
-            }
-
-            boolean activateOnStockAdd = bazaar.getConfig().getBoolean("settings.activate-on-stock-add", true);
-            List<Listing> candidateListings = new ArrayList<>();
-            for (Listing l : listings) {
-                if (l != null && l.getItem() != null && (!l.isExpired() || activateOnStockAdd)) {
-                    candidateListings.add(l);
-                }
-            }
-
             morePaperLib.scheduling().entitySpecificScheduler(player).run(() -> {
                 if (!player.isOnline()) return;
+
+                ItemStack currentCursor = player.getItemOnCursor();
+                if (currentCursor == null || currentCursor.isEmpty() || !currentCursor.isSimilar(staff)) {
+                    // Staff was moved, placed, or dropped - abort immediately without restoring
+                    return;
+                }
+
+                if (ex != null || listings == null || listings.isEmpty()) {
+                    restoreCursor(player, staff);
+                    sendListingFeedback(player, Map.of(), useNativeMessages);
+                    return;
+                }
+
+                boolean activateOnStockAdd = bazaar.getConfig().getBoolean("settings.activate-on-stock-add", true);
+                List<Listing> candidateListings = new ArrayList<>();
+                for (Listing l : listings) {
+                    if (l != null && l.getItem() != null && (!l.isExpired() || activateOnStockAdd)) {
+                        candidateListings.add(l);
+                    }
+                }
+
                 if (!isValidInventory(clickedInv)) {
                     restoreCursor(player, staff);
                     return;
@@ -287,27 +294,34 @@ public final class BasicBazaarHook implements BazaarService {
     ) {
         BasicBazaarPlugin bazaar = getBazaar();
         bazaar.getStorage().getAllOrders().whenComplete((allOrders, ex) -> {
-            if (ex != null || allOrders == null || allOrders.isEmpty()) {
-                restoreCursor(player, staff);
-                sendOrderFeedback(player, List.of(), useNativeMessages);
-                return;
-            }
-
-            List<Order> validOrders = new ArrayList<>();
-            for (Order o : allOrders) {
-                if (o != null && o.canFulfill() && !o.getBuyer().equals(player.getUniqueId())) {
-                    validOrders.add(o);
-                }
-            }
-
-            validOrders.sort((o1, o2) -> {
-                int cmp = Double.compare(o2.getPrice(), o1.getPrice());
-                if (cmp != 0) return cmp;
-                return Long.compare(o1.getCreationTime(), o2.getCreationTime());
-            });
-
             morePaperLib.scheduling().entitySpecificScheduler(player).run(() -> {
                 if (!player.isOnline()) return;
+
+                ItemStack currentCursor = player.getItemOnCursor();
+                if (currentCursor == null || currentCursor.isEmpty() || !currentCursor.isSimilar(staff)) {
+                    // Staff was moved, placed, or dropped - abort immediately without restoring
+                    return;
+                }
+
+                if (ex != null || allOrders == null || allOrders.isEmpty()) {
+                    restoreCursor(player, staff);
+                    sendOrderFeedback(player, List.of(), useNativeMessages);
+                    return;
+                }
+
+                List<Order> validOrders = new ArrayList<>();
+                for (Order o : allOrders) {
+                    if (o != null && o.canFulfill() && !o.getBuyer().equals(player.getUniqueId())) {
+                        validOrders.add(o);
+                    }
+                }
+
+                validOrders.sort((o1, o2) -> {
+                    int cmp = Double.compare(o2.getPrice(), o1.getPrice());
+                    if (cmp != 0) return cmp;
+                    return Long.compare(o1.getCreationTime(), o2.getCreationTime());
+                });
+
                 if (!isValidInventory(clickedInv)) {
                     restoreCursor(player, staff);
                     return;
@@ -1232,8 +1246,10 @@ public final class BasicBazaarHook implements BazaarService {
 
     private void restoreCursor(Player player, ItemStack staff) {
         if (!player.isOnline()) return;
-        player.setItemOnCursor(staff);
-        player.updateInventory();
+        ItemStack currentCursor = player.getItemOnCursor();
+        if (currentCursor != null && !currentCursor.isEmpty() && currentCursor.isSimilar(staff)) {
+            player.updateInventory();
+        }
     }
 
     private boolean isValidInventory(Inventory inv) {
