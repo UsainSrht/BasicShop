@@ -99,6 +99,17 @@ tools:
     use-native-bazaar-messages: true
     max_stack_size: 1
 
+# Handling of items that carry a custom (renamed) display name
+shop:
+  # false = custom-named items are never sold to the shop
+  # (quicksell, money staff, sell buttons, hoe auto-sell)
+  sell_custom_named_items: false
+  bazaar:
+    # false = the bazaar staff will not add custom-named items as stock to listings
+    stock_custom_named_items: true
+    # false = the bazaar staff will not deliver custom-named items to orders
+    order_custom_named_items: true
+
 # Global toggles
 global:
   # Set to false to completely disable buying from the shop

@@ -350,7 +350,7 @@ public final class ShopCommand {
         for (TopSellerItem item : topList) {
             ItemStack stack = new ItemStack(item.material());
             Component itemComp = ItemText.format(stack, b -> b.amount(1));
-            String profitStr = configManager.getMainConfig().formatPrice(item.totalProfit());
+            String profitStr = configManager.getMainConfig().formatCompactPrice(item.totalProfit());
 
             configManager.getMessagesConfig().send(sender, "top-sellers-format",
                     Placeholder.unparsed("rank", String.valueOf(item.rank())),

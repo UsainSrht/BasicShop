@@ -109,7 +109,7 @@ public final class TopSellersGui extends AbstractShopGui {
                 .flatMap(si -> si.getSellPrice().isPresent() ? java.util.Optional.of(si.getSellPrice().getAsDouble()) : java.util.Optional.empty())
                 .orElse(0.0);
 
-        String formattedProfit = configManager.getMainConfig().formatPrice(topItem.totalProfit());
+        String formattedProfit = configManager.getMainConfig().formatCompactPrice(topItem.totalProfit());
         String formattedPrice = configManager.getMainConfig().formatPrice(sellPrice);
 
         // Display Name

@@ -181,7 +181,7 @@ public final class ShopAPIImpl implements ShopAPI {
         if (!economy.isAvailable())                return TransactionResult.ECONOMY_UNAVAILABLE;
         if (!configManager.getMainConfig().isSellingEnabled()) return TransactionResult.GLOBAL_SELL_DISABLED;
 
-        if (stack == null || stack.getType() == Material.AIR || stack.getAmount() <= 0 || isShopTool(stack)) {
+        if (stack == null || stack.getType() == Material.AIR || stack.getAmount() <= 0 || isSellBlocked(stack)) {
             return TransactionResult.NOT_ENOUGH_ITEMS;
         }
 
@@ -312,6 +312,21 @@ public final class ShopAPIImpl implements ShopAPI {
         return stack.getItemMeta().getPersistentDataContainer().has(SHOP_TOOL_KEY, PersistentDataType.STRING);
     }
 
+    /** True when the stack carries a player-set (custom) display name, e.g. from an anvil. */
+    public static boolean hasCustomName(ItemStack stack) {
+        if (isAirOrEmpty(stack) || !stack.hasItemMeta()) return false;
+        return stack.getItemMeta().hasDisplayName();
+    }
+
+    /**
+     * True when the stack must never be sold to the shop: shop tools, and custom-named
+     * items unless {@code shop.sell_custom_named_items} is enabled.
+     */
+    private boolean isSellBlocked(ItemStack stack) {
+        if (isShopTool(stack)) return true;
+        return hasCustomName(stack) && !configManager.getMainConfig().isSellCustomNamedItems();
+    }
+
     public static boolean isContainerItem(ItemStack stack) {
         if (isAirOrEmpty(stack) || !stack.hasItemMeta() || isShopTool(stack)) return false;
         ItemMeta meta = stack.getItemMeta();
@@ -353,7 +368,7 @@ public final class ShopAPIImpl implements ShopAPI {
     }
 
     private int executeSingleSale(Player player, ItemStack stack, Map<Material, long[]> totals) {
-        if (isAirOrEmpty(stack) || isShopTool(stack)) return 0;
+        if (isAirOrEmpty(stack) || isSellBlocked(stack)) return 0;
         Optional<ShopItem> shopItemOpt = getItemByMaterial(stack.getType());
         if (shopItemOpt.isEmpty()) return 0;
 
@@ -633,7 +648,7 @@ public final class ShopAPIImpl implements ShopAPI {
         Map<Material, long[]> totals = new LinkedHashMap<>();
 
         for (ItemStack stack : stacks) {
-            if (stack == null || stack.getType().isAir() || isShopTool(stack)) continue;
+            if (stack == null || stack.getType().isAir() || isSellBlocked(stack)) continue;
 
             Optional<ShopItem> shopItemOpt = getItemByMaterial(stack.getType());
             if (shopItemOpt.isEmpty()) continue;
@@ -756,22 +771,22 @@ public final class ShopAPIImpl implements ShopAPI {
     // Internal helpers
     // -------------------------------------------------------------------------
 
-    private static int countInInventory(Player player, Material material) {
+    private int countInInventory(Player player, Material material) {
         int count = 0;
         for (ItemStack stack : player.getInventory().getContents()) {
-            if (stack != null && stack.getType() == material && !isShopTool(stack)) {
+            if (stack != null && stack.getType() == material && !isSellBlocked(stack)) {
                 count += stack.getAmount();
             }
         }
         return count;
     }
 
-    private static void removeFromInventory(Player player, Material material, int amount) {
+    private void removeFromInventory(Player player, Material material, int amount) {
         int remaining = amount;
         ItemStack[] contents = player.getInventory().getContents();
         for (int i = 0; i < contents.length && remaining > 0; i++) {
             ItemStack stack = contents[i];
-            if (stack == null || stack.getType() != material || isShopTool(stack)) continue;
+            if (stack == null || stack.getType() != material || isSellBlocked(stack)) continue;
 
             if (stack.getAmount() <= remaining) {
                 remaining -= stack.getAmount();

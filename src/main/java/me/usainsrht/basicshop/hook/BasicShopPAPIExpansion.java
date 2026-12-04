@@ -73,7 +73,7 @@ public final class BasicShopPAPIExpansion extends PlaceholderExpansion {
                         case "name" -> item.material().name();
                         case "id" -> item.itemId();
                         case "amount" -> String.valueOf(item.unitsSold());
-                        case "profit", "price" -> configManager.getMainConfig().formatPrice(item.totalProfit());
+                        case "profit", "price" -> configManager.getMainConfig().formatCompactPrice(item.totalProfit());
                         case "material" -> item.material().name();
                         case "category" -> item.categoryId();
                         default -> null;

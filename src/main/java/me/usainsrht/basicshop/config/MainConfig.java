@@ -58,6 +58,9 @@ public final class MainConfig {
 
     private final boolean buyingEnabled;
     private final boolean sellingEnabled;
+    private final boolean sellCustomNamedItems;
+    private final boolean bazaarStockCustomNamedItems;
+    private final boolean bazaarOrderCustomNamedItems;
     private final String disabledText;
     private final String numberFormatPattern;
     private final boolean modernItemListing;
@@ -81,6 +84,9 @@ public final class MainConfig {
     public MainConfig(FileConfiguration cfg) {
         this.buyingEnabled       = cfg.getBoolean("global.buying-enabled",      true);
         this.sellingEnabled      = cfg.getBoolean("global.selling-enabled",     true);
+        this.sellCustomNamedItems        = cfg.getBoolean("shop.sell_custom_named_items", false);
+        this.bazaarStockCustomNamedItems = cfg.getBoolean("shop.bazaar.stock_custom_named_items", true);
+        this.bazaarOrderCustomNamedItems = cfg.getBoolean("shop.bazaar.order_custom_named_items", true);
         this.disabledText        = cfg.getString("global.disabled-text",        "<red>Disabled");
         this.numberFormatPattern = cfg.getString("global.number-format",        "#,##0.00");
         this.modernItemListing   = cfg.getBoolean("global.modern-item-listing", true);
@@ -221,6 +227,12 @@ public final class MainConfig {
 
     public boolean isBuyingEnabled()     { return buyingEnabled; }
     public boolean isSellingEnabled()    { return sellingEnabled; }
+    /** Whether items with a custom display name may be sold to the shop. */
+    public boolean isSellCustomNamedItems()        { return sellCustomNamedItems; }
+    /** Whether the bazaar staff may add custom-named items as listing stock. */
+    public boolean isBazaarStockCustomNamedItems() { return bazaarStockCustomNamedItems; }
+    /** Whether the bazaar staff may deliver custom-named items to orders. */
+    public boolean isBazaarOrderCustomNamedItems() { return bazaarOrderCustomNamedItems; }
     public String getDisabledText()      { return disabledText; }
     public boolean isModernItemListing() { return modernItemListing; }
 
@@ -230,6 +242,22 @@ public final class MainConfig {
         } catch (IllegalArgumentException e) {
             return String.format("%.2f", price);
         }
+    }
+
+    /** Compact price with 3 significant digits: 1.57M, 869k, 12.3k, 950. */
+    public String formatCompactPrice(double price) {
+        String[] suffixes = {"", "k", "M", "B", "T"};
+        double abs = Math.abs(price);
+        int idx = 0;
+        while (idx < suffixes.length - 1 && Math.round(abs * 100 / Math.pow(1000, idx)) / 100.0 >= 999.5) idx++;
+        if (idx == 0 && abs < 1000) {
+            return formatPrice(price);
+        }
+        double scaled = abs / Math.pow(1000, idx);
+        int decimals = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+        String s = new java.math.BigDecimal(scaled).setScale(decimals, java.math.RoundingMode.HALF_UP).toPlainString();
+        if (decimals > 0) s = s.replaceAll("0+$", "").replaceAll("\\.$", "");
+        return (price < 0 ? "-" : "") + s + suffixes[idx];
     }
 
     public String getItemDisplayName()                    { return itemDisplayName; }

@@ -7,6 +7,7 @@ import me.usainsrht.basicbazaar.api.event.BazaarListingStockAddEvent;
 import me.usainsrht.basicbazaar.api.event.BazaarOrderDeliverEvent;
 import me.usainsrht.basicbazaar.api.event.BazaarOrderDeliveredEvent;
 import me.usainsrht.basicbazaar.core.OrderNormalizationUtil;
+import me.usainsrht.basicshop.api.ShopAPIImpl;
 import me.usainsrht.basicshop.config.ConfigManager;
 import me.usainsrht.basicshop.item.ShopToolFactory;
 import net.kyori.adventure.text.Component;
@@ -567,6 +568,8 @@ public final class BasicBazaarHook implements BazaarService {
 
         public int restockStack(ItemStack stack) {
             if (isAirOrEmpty(stack) || isShopTool(stack)) return 0;
+            if (ShopAPIImpl.hasCustomName(stack)
+                    && !configManager.getMainConfig().isBazaarStockCustomNamedItems()) return 0;
 
             Listing matched = null;
             for (Listing l : candidateListings) {
@@ -862,6 +865,8 @@ public final class BasicBazaarHook implements BazaarService {
 
         public int deliverStack(ItemStack stack) {
             if (isAirOrEmpty(stack) || isShopTool(stack)) return 0;
+            if (ShopAPIImpl.hasCustomName(stack)
+                    && !configManager.getMainConfig().isBazaarOrderCustomNamedItems()) return 0;
             int totalDeliveredFromStack = 0;
 
             for (Order order : orders) {

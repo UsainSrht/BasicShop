@@ -67,6 +67,7 @@ public final class QuickSellGui extends AbstractShopGui {
             int guiSlot = 0;
             for (ItemStack stack : viewer.getInventory().getContents()) {
                 if (stack == null || stack.getType() == Material.AIR) continue;
+                if (isSellBlocked(stack)) continue;
 
                 Optional<ShopItem> shopItemOpt = impl.getItemByMaterial(stack.getType());
                 if (shopItemOpt.isEmpty() || !shopItemOpt.get().canSell()) continue;
@@ -183,6 +184,7 @@ public final class QuickSellGui extends AbstractShopGui {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         ItemStack clickedItem = event.getCurrentItem();
         if (clickedItem == null || clickedItem.getType().isAir()) return;
+        if (isSellBlocked(clickedItem)) return;
 
         if (shopAPI instanceof ShopAPIImpl impl) {
             Optional<ShopItem> shopItemOpt = impl.getItemByMaterial(clickedItem.getType());
@@ -200,6 +202,13 @@ public final class QuickSellGui extends AbstractShopGui {
                 }
             }
         }
+    }
+
+    /** Shop tools and (unless allowed by config) custom-named items are never listed or sold here. */
+    private boolean isSellBlocked(ItemStack stack) {
+        if (ShopAPIImpl.isShopTool(stack)) return true;
+        return ShopAPIImpl.hasCustomName(stack)
+                && !configManager.getMainConfig().isSellCustomNamedItems();
     }
 
     private void sendResultMessage(Player player, TransactionResult result, ShopItem shopItem, int amount) {
