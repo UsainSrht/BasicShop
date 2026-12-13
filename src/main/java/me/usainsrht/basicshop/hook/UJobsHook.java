@@ -13,17 +13,20 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 
 /**
- * Registers the "economist" job as a UJobs addon. Exp follows the money volume of shop transactions.
- * Only this class touches the UJobs API, so BasicShop loads without UJobs.
+ * Feeds shop transactions to UJobs through the custom actions {@code shop_sell} and {@code shop_buy}.
+ *
+ * <p>The economist job is configured in UJobs' own jobs.yml. If jobs.yml defines {@code economist}, it is used as is.
+ * Only when it does not, a default economist job is registered as an addon.
+ *
+ * <p>Both actions get the constant value {@code volume} and an amount equal to the transaction total in cents,
+ * so rewards in jobs.yml are per cent of money volume (0.001 exp = 0.1 exp per $1).
+ *
+ * <p>Only this class touches the UJobs API, so BasicShop loads without UJobs.
  */
 final class UJobsHook implements Listener {
 
     static final String JOB_ID = "economist";
     private static final String VALUE = "volume";
-
-    // The reward is per cent of money volume: 0.001 exp per cent = 0.1 exp per $1 sold.
-    private static final double SELL_EXP_PER_CENT = 0.001;
-    private static final double BUY_EXP_PER_CENT = 0.0005;
 
     private final UJobsAPI api;
     private final Action sellAction;
@@ -36,18 +39,21 @@ final class UJobsHook implements Listener {
     }
 
     static UJobsHook register(BasicShop plugin) {
-        UJobsAPI api = UJobsAPI.get();
-        UJobsHook hook = new UJobsHook(api);
+        UJobsHook hook = new UJobsHook(UJobsAPI.get());
+        UJobsAPI api = hook.api;
 
-        if (!api.hasJob(JOB_ID)) {
+        if (api.hasJob(JOB_ID)) {
+            plugin.getLogger().info("UJobs jobs.yml defines '" + JOB_ID + "', using it as configured.");
+        } else {
             api.registerJob(plugin, Job.builder()
                     .id(JOB_ID)
                     .name(MiniMessage.miniMessage().deserialize("<gradient:#FFD700:#FF8C00>Economist"))
                     .icon(Material.GOLD_INGOT)
                     .build());
+            api.addActionToJob(plugin, JOB_ID, hook.sellAction, VALUE, new Job.ActionReward(0.001, 0));
+            api.addActionToJob(plugin, JOB_ID, hook.buyAction, VALUE, new Job.ActionReward(0.0005, 0));
+            plugin.getLogger().info("No '" + JOB_ID + "' in UJobs jobs.yml, registered the default job.");
         }
-        api.addActionToJob(plugin, JOB_ID, hook.sellAction, VALUE, new Job.ActionReward(SELL_EXP_PER_CENT, 0));
-        api.addActionToJob(plugin, JOB_ID, hook.buyAction, VALUE, new Job.ActionReward(BUY_EXP_PER_CENT, 0));
 
         plugin.getServer().getPluginManager().registerEvents(hook, plugin);
         return hook;
@@ -55,7 +61,6 @@ final class UJobsHook implements Listener {
 
     static void unregister(BasicShop plugin, UJobsHook hook) {
         org.bukkit.event.HandlerList.unregisterAll(hook);
-        // the job itself is hidden by UJobs when this plugin disables; progress is kept
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

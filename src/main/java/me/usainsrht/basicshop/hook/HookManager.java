@@ -43,7 +43,7 @@ public final class HookManager {
         if (Bukkit.getPluginManager().isPluginEnabled("UJobs") && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
             try {
                 uJobsHook = UJobsHook.register(shop);
-                plugin.getLogger().info("Registered the economist job with UJobs.");
+                if (uJobsHook != null) plugin.getLogger().info("Registered the economist job with UJobs.");
             } catch (Throwable t) {
                 plugin.getLogger().log(Level.WARNING, "Failed to register UJobs economist job", t);
             }
