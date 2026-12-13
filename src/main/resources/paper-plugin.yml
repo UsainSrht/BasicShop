@@ -29,6 +29,10 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    UpexerConnect:
+      load: BEFORE
+      required: false
+      join-classpath: true
 
 permissions:
   basicshop.use:

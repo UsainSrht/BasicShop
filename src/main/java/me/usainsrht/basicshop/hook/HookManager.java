@@ -16,6 +16,7 @@ public final class HookManager {
     private final ConfigManager configManager;
     private final TopSellersEngine topSellersEngine;
 
+    private boolean upexerConnectRegistered;
     private BasicShopPAPIExpansion papiExpansion;
     private BasicShopMiniPlaceholdersExpansion miniPlaceholdersExpansion;
 
@@ -26,6 +27,17 @@ public final class HookManager {
     }
 
     public void registerHooks() {
+        // UpexerConnect (website data)
+        if (Bukkit.getPluginManager().isPluginEnabled("UpexerConnect") && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
+            try {
+                UpexerConnectHook.register(shop);
+                upexerConnectRegistered = true;
+                plugin.getLogger().info("Registered shop data with UpexerConnect.");
+            } catch (Throwable t) {
+                plugin.getLogger().log(Level.WARNING, "Failed to register UpexerConnect data", t);
+            }
+        }
+
         // PlaceholderAPI
         if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             try {
@@ -51,6 +63,12 @@ public final class HookManager {
     }
 
     public void unregisterHooks() {
+        if (upexerConnectRegistered && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
+            try {
+                UpexerConnectHook.unregister(shop);
+            } catch (Throwable ignored) {}
+            upexerConnectRegistered = false;
+        }
         if (papiExpansion != null) {
             try {
                 papiExpansion.unregister();
