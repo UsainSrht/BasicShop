@@ -17,6 +17,7 @@ public final class HookManager {
     private final TopSellersEngine topSellersEngine;
 
     private boolean upexerConnectRegistered;
+    private UJobsHook uJobsHook;
     private BasicShopPAPIExpansion papiExpansion;
     private BasicShopMiniPlaceholdersExpansion miniPlaceholdersExpansion;
 
@@ -35,6 +36,16 @@ public final class HookManager {
                 plugin.getLogger().info("Registered shop data with UpexerConnect.");
             } catch (Throwable t) {
                 plugin.getLogger().log(Level.WARNING, "Failed to register UpexerConnect data", t);
+            }
+        }
+
+        // UJobs (economist job addon)
+        if (Bukkit.getPluginManager().isPluginEnabled("UJobs") && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
+            try {
+                uJobsHook = UJobsHook.register(shop);
+                plugin.getLogger().info("Registered the economist job with UJobs.");
+            } catch (Throwable t) {
+                plugin.getLogger().log(Level.WARNING, "Failed to register UJobs economist job", t);
             }
         }
 
@@ -63,6 +74,12 @@ public final class HookManager {
     }
 
     public void unregisterHooks() {
+        if (uJobsHook != null && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
+            try {
+                UJobsHook.unregister(shop, uJobsHook);
+            } catch (Throwable ignored) {}
+            uJobsHook = null;
+        }
         if (upexerConnectRegistered && plugin instanceof me.usainsrht.basicshop.BasicShop shop) {
             try {
                 UpexerConnectHook.unregister(shop);

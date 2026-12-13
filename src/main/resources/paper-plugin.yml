@@ -33,6 +33,10 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    UJobs:
+      load: BEFORE
+      required: false
+      join-classpath: true
 
 permissions:
   basicshop.use:
